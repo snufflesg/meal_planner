@@ -1,0 +1,6 @@
+meals_n_grocery/
+__pycache__/
+*.pyc
+*.db
+meal_planner_data.json
+.DS_Store
