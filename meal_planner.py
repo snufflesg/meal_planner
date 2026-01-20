@@ -3,41 +3,126 @@
 # here is the chat with Claude: https://claude.ai/chat/8b672302-8b30-4a9b-b6be-7275467fa342 
 
 
-# -------------------------------- Version 15 ----------------------------------------------
+# -------------------------------- Version 16 ----------------------------------------------
+# v16: Added SQLite
+# v15: Includes data persistance using json file
+
+# __________________________________________________________________________________________
 
 import streamlit as st
+import sqlite3
 import json
 from datetime import datetime
-import os
 
-# File to store data
-DATA_FILE = 'meal_planner_data.json'
+# Database file
+DB_FILE = 'meal_planner.db'
 
-# Load data from file
-def load_data():
-    if os.path.exists(DATA_FILE):
-        try:
-            with open(DATA_FILE, 'r') as f:
-                return json.load(f)
-        except:
-            return {}
-    return {}
+# Initialize database
+def init_db():
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    
+    # Create tables if they don't exist
+    c.execute('''CREATE TABLE IF NOT EXISTS recipes
+                 (name TEXT PRIMARY KEY, ingredients TEXT)''')
+    
+    c.execute('''CREATE TABLE IF NOT EXISTS meal_plan
+                 (meal_key TEXT PRIMARY KEY, recipe_name TEXT)''')
+    
+    c.execute('''CREATE TABLE IF NOT EXISTS extra_items
+                 (id INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT)''')
+    
+    conn.commit()
+    conn.close()
 
-# Save data to file
-def save_data(data):
-    with open(DATA_FILE, 'w') as f:
-        json.dump(data, f, indent=2)
+# Load recipes from database
+def load_recipes():
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute('SELECT name, ingredients FROM recipes')
+    rows = c.fetchall()
+    conn.close()
+    
+    recipes = {}
+    for name, ingredients_json in rows:
+        recipes[name] = json.loads(ingredients_json)
+    return recipes
 
-# Initialize session state for storing data
+# Save a recipe to database
+def save_recipe(name, ingredients):
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    ingredients_json = json.dumps(ingredients)
+    c.execute('INSERT OR REPLACE INTO recipes (name, ingredients) VALUES (?, ?)',
+              (name, ingredients_json))
+    conn.commit()
+    conn.close()
+
+# Delete a recipe from database
+def delete_recipe(name):
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute('DELETE FROM recipes WHERE name = ?', (name,))
+    conn.commit()
+    conn.close()
+
+# Load meal plan from database
+def load_meal_plan():
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute('SELECT meal_key, recipe_name FROM meal_plan')
+    rows = c.fetchall()
+    conn.close()
+    
+    meal_plan = {'meal1': None, 'meal2': None}
+    for meal_key, recipe_name in rows:
+        meal_plan[meal_key] = recipe_name
+    return meal_plan
+
+# Save meal plan to database
+def save_meal_plan(meal_key, recipe_name):
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute('INSERT OR REPLACE INTO meal_plan (meal_key, recipe_name) VALUES (?, ?)',
+              (meal_key, recipe_name))
+    conn.commit()
+    conn.close()
+
+# Load extra items from database
+def load_extra_items():
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute('SELECT item FROM extra_items ORDER BY id')
+    rows = c.fetchall()
+    conn.close()
+    return [row[0] for row in rows]
+
+# Add extra item to database
+def add_extra_item(item):
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute('INSERT INTO extra_items (item) VALUES (?)', (item,))
+    conn.commit()
+    conn.close()
+
+# Delete extra item from database
+def delete_extra_item(item):
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute('DELETE FROM extra_items WHERE item = ? LIMIT 1', (item,))
+    conn.commit()
+    conn.close()
+
+# Initialize database
+init_db()
+
+# Initialize session state
 if 'recipes' not in st.session_state:
-    data = load_data()
-    st.session_state.recipes = data.get('recipes', {})
+    st.session_state.recipes = load_recipes()
 if 'meal_plan' not in st.session_state:
-    data = load_data()
-    st.session_state.meal_plan = data.get('meal_plan', {'meal1': None, 'meal2': None})
+    st.session_state.meal_plan = load_meal_plan()
 if 'extra_items' not in st.session_state:
-    data = load_data()
-    st.session_state.extra_items = data.get('extra_items', [])
+    st.session_state.extra_items = load_extra_items()
 if 'checked_items' not in st.session_state:
     st.session_state.checked_items = set()
 if 'clear_trigger' not in st.session_state:
@@ -61,13 +146,10 @@ with tab1:
         if st.button("Save Recipe"):
             if recipe_name and ingredients_text:
                 ingredients = [ing.strip() for ing in ingredients_text.split('\n') if ing.strip()]
+                save_recipe(recipe_name, ingredients)
                 st.session_state.recipes[recipe_name] = ingredients
-                save_data({
-                    'recipes': st.session_state.recipes,
-                    'meal_plan': st.session_state.meal_plan,
-                    'extra_items': st.session_state.extra_items
-                })
                 st.success(f"✅ Recipe '{recipe_name}' saved!")
+                st.rerun()
             else:
                 st.warning("Please enter both recipe name and ingredients")
     
@@ -79,12 +161,8 @@ with tab1:
                 for ing in ingredients:
                     st.write(f"• {ing}")
                 if st.button(f"Delete", key=f"del_{recipe_name}"):
+                    delete_recipe(recipe_name)
                     del st.session_state.recipes[recipe_name]
-                    save_data({
-                        'recipes': st.session_state.recipes,
-                        'meal_plan': st.session_state.meal_plan,
-                        'extra_items': st.session_state.extra_items
-                    })
                     st.rerun()
     else:
         st.info("No recipes yet. Add your first recipe above!")
@@ -102,11 +180,7 @@ with tab2:
                             if st.session_state.meal_plan['meal1'] in recipe_options else 0)
         if meal1 != "-- Select a recipe --":
             st.session_state.meal_plan['meal1'] = meal1
-            save_data({
-                'recipes': st.session_state.recipes,
-                'meal_plan': st.session_state.meal_plan,
-                'extra_items': st.session_state.extra_items
-            })
+            save_meal_plan('meal1', meal1)
             st.write("**Ingredients:**")
             for ing in st.session_state.recipes[meal1]:
                 st.write(f"• {ing}")
@@ -119,11 +193,7 @@ with tab2:
                             if st.session_state.meal_plan['meal2'] in recipe_options else 0)
         if meal2 != "-- Select a recipe --":
             st.session_state.meal_plan['meal2'] = meal2
-            save_data({
-                'recipes': st.session_state.recipes,
-                'meal_plan': st.session_state.meal_plan,
-                'extra_items': st.session_state.extra_items
-            })
+            save_meal_plan('meal2', meal2)
             st.write("**Ingredients:**")
             for ing in st.session_state.recipes[meal2]:
                 st.write(f"• {ing}")
@@ -145,13 +215,10 @@ with tab3:
         extra_item = st.text_input("Item name (e.g., 'toilet paper', 'milk')")
         if st.button("Add to List"):
             if extra_item:
+                add_extra_item(extra_item)
                 st.session_state.extra_items.append(extra_item)
-                save_data({
-                    'recipes': st.session_state.recipes,
-                    'meal_plan': st.session_state.meal_plan,
-                    'extra_items': st.session_state.extra_items
-                })
                 st.success(f"Added: {extra_item}")
+                st.rerun()
     
     # Display shopping list
     if shopping_list or st.session_state.extra_items:
@@ -188,15 +255,9 @@ with tab3:
                         st.session_state.checked_items.remove(item_key)
                 with col2:
                     if st.button("🗑️", key=f"delete_extra_{i}"):
+                        delete_extra_item(item)
                         st.session_state.extra_items.pop(i)
-                        save_data({
-                            'recipes': st.session_state.recipes,
-                            'meal_plan': st.session_state.meal_plan,
-                            'extra_items': st.session_state.extra_items
-                        })
                         st.rerun()
-        
-
     else:
         st.info("Your shopping list is empty. Plan some meals first!")
 
